@@ -21,31 +21,45 @@ _loaded_path = None
 # Model discovery
 # ---------------------------------------------------------------------------
 
-def _find_model_path() -> pathlib.Path | None:
-    """models/background_removal/ 内の BiRefNet safetensors を返す。"""
+def _model_dirs() -> list[pathlib.Path]:
+    """background_removal のモデルフォルダ。extra_model_paths.yaml で足したフォルダも含める。"""
     try:
         import folder_paths
-        bg_dir = pathlib.Path(folder_paths.models_dir) / "background_removal"
+        dirs = [pathlib.Path(p) for p in folder_paths.get_folder_paths("background_removal")]
+        if dirs:
+            return dirs
+        return [pathlib.Path(folder_paths.models_dir) / "background_removal"]
     except Exception:
-        bg_dir = pathlib.Path(__file__).resolve().parents[3] / "models" / "background_removal"
+        # folder_paths に background_removal が登録されていない古い ComfyUI など
+        try:
+            import folder_paths
+            return [pathlib.Path(folder_paths.models_dir) / "background_removal"]
+        except Exception:
+            return [pathlib.Path(__file__).resolve().parents[2] / "models" / "background_removal"]
 
-    if not bg_dir.exists():
+
+def _find_model_path() -> pathlib.Path | None:
+    """models/background_removal/(と extra_model_paths の同じ種類のフォルダ)内の BiRefNet safetensors を返す。"""
+    dirs = [d for d in _model_dirs() if d.is_dir()]
+    if not dirs:
         return None
 
-    # 既知のファイル名を優先
+    # 既知のファイル名を優先(フォルダの順に)
     for name in (
         "birefnet.safetensors",
         "BiRefNet.safetensors",
         "BiRefNet-general.safetensors",
         "birefnet-general.safetensors",
     ):
-        p = bg_dir / name
-        if p.exists():
-            return p
+        for d in dirs:
+            p = d / name
+            if p.exists():
+                return p
 
     # その他の .safetensors も試みる
-    for p in sorted(bg_dir.glob("*.safetensors")):
-        return p
+    for d in dirs:
+        for p in sorted(d.glob("*.safetensors")):
+            return p
 
     return None
 
@@ -69,7 +83,8 @@ def load_model() -> None:
     path = _find_model_path()
     if path is None:
         raise FileNotFoundError(
-            "BiRefNet model not found in models/background_removal/. "
+            "BiRefNet model not found in models/background_removal/ "
+            "(or a background_removal folder in extra_model_paths.yaml). "
             "Download birefnet.safetensors from zhengpeng7/BiRefNet on HuggingFace "
             "and place it in ComfyUI/models/background_removal/"
         )

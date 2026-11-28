@@ -4,6 +4,27 @@ Mask Editor One の開発記録。新しいエントリは上に追加する。
 
 ---
 
+## 2026-11-28 — v0.1.13: BiRefNet のモデルを extra_model_paths のフォルダからも探す
+
+### 概要
+
+Pixel Studio の変換タブ(BiRefNet で背景削除)を ComfyUI 本体で試したところ、`/mask_editor/birefnet/status` が `model_found: false` になった。
+
+- 原因: `_find_model_path()` が `models_dir/background_removal/` しか見ていなかった。StabilityMatrix のように `extra_model_paths.yaml` でモデルフォルダを足している環境では、モデル(`StabilityMatrix/Models/BackgroundRemoval/birefnet.safetensors`)が見つからない。Comic Creator・WFS の BiRefNet も同じ。
+- 直し方: `folder_paths.get_folder_paths("background_removal")` の全フォルダを順に探す(既知の名前を先に、なければ最初の .safetensors)。`background_removal` が登録されていない古い ComfyUI では `models_dir/background_removal` に戻す。
+- ついでに、folder_paths が使えないときの予備のパス(`parents[3]`)が ComfyUI のフォルダより1つ上を指していたので `parents[2]` に直した。
+- 見つからないときのエラーの文に extra_model_paths のことを足した。
+
+### 確認
+
+- ComfyUI の venv で `extra_model_paths.yaml` を読み込んでから `get_status()`: `model_found: True`、`model_path: birefnet.safetensors`。
+
+### 変更ファイル
+
+- [birefnet_inference.py](birefnet_inference.py)、pyproject.toml(0.1.13)
+
+---
+
 ## 2026-10-27 — v0.1.12: ズーム/パン改善・BG画像の永続化（PR #2〜#4）
 
 ### 概要
