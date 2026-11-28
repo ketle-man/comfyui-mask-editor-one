@@ -18,6 +18,7 @@ Pixel Studio の変換タブ(BiRefNet で背景削除)を ComfyUI 本体で試�
 ### 確認
 
 - ComfyUI の venv で `extra_model_paths.yaml` を読み込んでから `get_status()`: `model_found: True`、`model_path: birefnet.safetensors`。
+- ComfyUI(StabilityMatrix)を再起動して `/mask_editor/birefnet/status` が `model_found: true`。Pixel Studio の変換タブから `/mask_editor/store_image` → `/birefnet/remove_bg` で実際に背景が消えることを確かめた(約5秒)。
 
 ### 変更ファイル
 
