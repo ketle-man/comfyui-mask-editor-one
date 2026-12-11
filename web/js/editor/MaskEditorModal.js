@@ -8,6 +8,7 @@ import { VectorTool } from "./tools/VectorTool.js";
 import { ShapeTool } from "./tools/ShapeTool.js";
 import { Sam3Tool } from "./tools/Sam3Tool.js";
 import { BiRefNetTool } from "./tools/BiRefNetTool.js";
+import { wevisoneStatus, pickWevisoneModel } from "./wevisone-client.js";
 import { BaseTool } from "./tools/BaseTool.js";
 import { BrushLibrary } from "./BrushLibrary.js";
 import { notifyMaskPreviewUpdate, persistBgImage } from "./nodeState.js";
@@ -1030,15 +1031,64 @@ export class MaskEditorModal {
     async _buildSam3Options(container) {
         const tool = this._tools.sam3;
 
+        // ── エンジン選択（SAM3 / WeVisOne-VL）──────────────────
+        const engineRow = this._makeRow(t("sam3.engine"));
+        const engineSel = document.createElement("select");
+        engineSel.className = "me-sam3-model-select";
+        for (const [v, label] of [["sam3", "SAM3"], ["wevisone", "WeVisOne-VL"]]) {
+            const o = document.createElement("option");
+            o.value = v; o.textContent = label;
+            engineSel.appendChild(o);
+        }
+        engineSel.value = tool.engine === "wevisone" ? "wevisone" : "sam3";
+        engineRow.appendChild(engineSel);
+        container.appendChild(engineRow);
+
+        // SAM3 用（状態 + モデル選択）と WeVisOne 用（状態）の表示領域
+        const sam3Box  = document.createElement("div");
+        const wevisBox = document.createElement("div");
+        container.appendChild(sam3Box);
+        container.appendChild(wevisBox);
+
         // ── モデル状態 ──────────────────────────────────────────
         const statusEl = document.createElement("div");
         statusEl.className = "me-sam3-status";
         statusEl.textContent = t("sam3.checking");
-        container.appendChild(statusEl);
+        sam3Box.appendChild(statusEl);
 
         // モデル選択ドロップダウン（status 取得後に生成）
         const modelContainer = document.createElement("div");
-        container.appendChild(modelContainer);
+        sam3Box.appendChild(modelContainer);
+
+        const wevisStatusEl = document.createElement("div");
+        wevisStatusEl.className = "me-sam3-status";
+        wevisStatusEl.textContent = t("wevis.checking");
+        wevisBox.appendChild(wevisStatusEl);
+
+        const syncEngine = () => {
+            const wevis = tool.engine === "wevisone";
+            sam3Box.style.display  = wevis ? "none" : "";
+            wevisBox.style.display = wevis ? "" : "none";
+            promptInput.placeholder = wevis ? t("wevis.promptPlaceholder") : t("sam3.promptPlaceholder");
+            if (!tool.isLoading && tool.results.length === 0) renderResults();
+        };
+        engineSel.onchange = () => {
+            tool.setEngine(engineSel.value);
+            tool.results   = [];
+            tool.lastError = null;
+            syncEngine();
+        };
+
+        wevisoneStatus().then(st => {
+            tool.wevisModel = pickWevisoneModel(st.models);
+            if (st.available) {
+                wevisStatusEl.textContent = `${t("wevis.ready")} (${tool.wevisModel})`;
+                wevisStatusEl.style.color = "#4caf50";
+            } else {
+                wevisStatusEl.textContent = t("wevis.notFound");
+                wevisStatusEl.style.color = "#f44336";
+            }
+        });
 
         const self = this;
         fetch("/mask_editor/sam3/status")
@@ -1111,7 +1161,7 @@ export class MaskEditorModal {
         const promptInput = document.createElement("input");
         promptInput.type        = "text";
         promptInput.className   = "me-sam3-prompt-input";
-        promptInput.placeholder = t("sam3.promptPlaceholder");
+        promptInput.placeholder = tool.engine === "wevisone" ? t("wevis.promptPlaceholder") : t("sam3.promptPlaceholder");
         promptInput.addEventListener("keydown", e => {
             e.stopPropagation();
             if (e.key === "Enter") runSegment();
@@ -1137,7 +1187,17 @@ export class MaskEditorModal {
             if (!prompt) return;
             segBtn.disabled        = true;
             spinnerEl.style.display = "";
-            await tool.runInference(String(this.node.id), prompt);
+            if (tool.engine === "wevisone") {
+                const blob = await this._bgImageBlob();
+                if (blob) {
+                    await tool.runWevisone(String(this.node.id), blob, prompt);
+                } else {
+                    tool.lastError = "no image";
+                    renderResults();
+                }
+            } else {
+                await tool.runInference(String(this.node.id), prompt);
+            }
             segBtn.disabled        = false;
             spinnerEl.style.display = "none";
         };
@@ -1171,7 +1231,7 @@ export class MaskEditorModal {
             if (tool.results.length === 0) {
                 const hint = document.createElement("div");
                 hint.className = "me-sam3-hint";
-                hint.textContent = t("sam3.hint");
+                hint.textContent = tool.engine === "wevisone" ? t("wevis.hint") : t("sam3.hint");
                 resultsEl.appendChild(hint);
                 return;
             }
@@ -1182,7 +1242,10 @@ export class MaskEditorModal {
             for (const result of tool.results) {
                 const thumb = document.createElement("div");
                 thumb.className = "me-sam3-thumb";
-                thumb.title = `Score: ${(result.score * 100).toFixed(1)}%  Area: ${result.area}px`;
+                const hasScore = typeof result.score === "number";
+                thumb.title = hasScore
+                    ? `Score: ${(result.score * 100).toFixed(1)}%  Area: ${result.area}px`
+                    : (result.label || "");
 
                 const img = document.createElement("img");
                 img.src       = result.mask_b64;
@@ -1192,7 +1255,7 @@ export class MaskEditorModal {
 
                 const scoreEl = document.createElement("span");
                 scoreEl.className   = "me-sam3-thumb-score";
-                scoreEl.textContent = `${(result.score * 100).toFixed(0)}%`;
+                scoreEl.textContent = hasScore ? `${(result.score * 100).toFixed(0)}%` : `#${tool.results.indexOf(result) + 1}`;
                 thumb.appendChild(scoreEl);
 
                 thumb.onclick = async () => {
@@ -1208,7 +1271,19 @@ export class MaskEditorModal {
         };
 
         tool.onResultsChange(renderResults);
+        syncEngine();
         renderResults();
+    }
+
+    /** 元画像（BG 画像）を原寸の PNG Blob にする。WeVisOne など ComfyUI へ直接渡す処理用。 */
+    _bgImageBlob() {
+        const img = this._bgImage;
+        if (!img) return Promise.resolve(null);
+        const cv = document.createElement("canvas");
+        cv.width  = img.naturalWidth  || img.width;
+        cv.height = img.naturalHeight || img.height;
+        cv.getContext("2d").drawImage(img, 0, 0);
+        return new Promise(resolve => cv.toBlob(resolve, "image/png"));
     }
 
     async _buildBiRefNetOptions(container) {
@@ -1220,12 +1295,36 @@ export class MaskEditorModal {
         statusEl.textContent = t("birefnet.checking");
         container.appendChild(statusEl);
 
+        // モデル選択（status 取得後に中身を作る）・解像度
+        const modelRow = this._makeRow(t("birefnet.model"));
+        const modelSel = document.createElement("select");
+        modelSel.className = "me-sam3-model-select";
+        modelSel.onchange = () => { tool.setModel(modelSel.value); };
+        modelRow.appendChild(modelSel);
+        modelRow.style.display = "none";
+        container.appendChild(modelRow);
+
+        const resRow = this._makeRow(t("birefnet.resolution"));
+        const resSel = document.createElement("select");
+        resSel.className = "me-sam3-model-select";
+        for (const [v, label] of [["", t("birefnet.auto")], ["1024", "1024"], ["1536", "1536"], ["2048", "2048"]]) {
+            const o = document.createElement("option");
+            o.value = v; o.textContent = label;
+            resSel.appendChild(o);
+        }
+        resSel.value = tool.resolution ? String(tool.resolution) : "";
+        resSel.onchange = () => { tool.resolution = resSel.value ? parseInt(resSel.value, 10) : null; };
+        resRow.appendChild(resSel);
+        container.appendChild(resRow);
+
         const refreshStatus = () => {
             fetch("/mask_editor/birefnet/status")
                 .then(r => r.json())
                 .then(s => {
-                    if (s.loaded) {
-                        statusEl.textContent = t("birefnet.ready");
+                    const models = Array.isArray(s.models) ? s.models : [];
+                    const current = tool.modelName || s.loaded_model || s.model_path;
+                    if (s.loaded && (!tool.modelName || tool.modelName === s.loaded_model)) {
+                        statusEl.textContent = `${t("birefnet.ready")} (${s.loaded_model || ""})`;
                         statusEl.style.color = "#4caf50";
                     } else if (s.model_found) {
                         statusEl.textContent = t("birefnet.detected");
@@ -1233,6 +1332,25 @@ export class MaskEditorModal {
                     } else {
                         statusEl.textContent = t("birefnet.notFound");
                         statusEl.style.color = "#f44336";
+                    }
+                    const sel = models.find(m => m.name === current);
+                    if (sel && sel.kind === "v2" && s.v2_supported === false) {
+                        statusEl.textContent = t("birefnet.v2Unsupported");
+                        statusEl.style.color = "#f44336";
+                    }
+
+                    if (models.length > 0) {
+                        modelSel.innerHTML = "";
+                        for (const m of models) {
+                            const o = document.createElement("option");
+                            o.value = m.name;
+                            o.textContent = m.kind === "v2" ? `[v2] ${m.name}` : m.name;
+                            modelSel.appendChild(o);
+                        }
+                        if (models.some(m => m.name === current)) modelSel.value = current;
+                        // 保存済みのモデルが消えていたら一覧の選択に合わせる
+                        if (tool.modelName !== modelSel.value) tool.setModel(modelSel.value);
+                        modelRow.style.display = "";
                     }
                 })
                 .catch(() => {

@@ -15,8 +15,8 @@ ComfyUI 用のレイヤーベース・モーダルマスクエディタ。Photos
 - **テキストツール** — フォント・サイズ・Bold/Italic・アライメントを指定してテキスト形状のマスクを配置
 - **ベクターツール** — Catmull-Rom スプラインでなめらかな閉じたパスを描いてマスク領域を生成
 - **シェイプツール** — ドラッグで矩形・楕円を描画。Shift+ドラッグで中心点から正方形・正円を描画
-- **SAM3ツール** — テキストプロンプトでAIセグメンテーション（SAM3 / SAM3.1）。モデル選択ドロップダウン付き、候補マスクをサムネイル表示、クリックで選択してレイヤーに適用
-- **BiRefNet背景除去ツール** — ワンクリックで前景マスクを自動生成。ComfyUI ネイティブの BiRefNet 実装（`comfy.bg_removal_model`）を使用するため追加ライブラリ不要
+- **SAM3ツール** — テキストプロンプトでAIセグメンテーション（SAM3 / SAM3.1）。モデル選択ドロップダウン付き、候補マスクをサムネイル表示、クリックで選択してレイヤーに適用。エンジンを **WeVisOne-VL** に切り替えると、文章で指定した対象を境界のやわらかいアルファマットで切り抜ける
+- **BiRefNet背景除去ツール** — ワンクリックで前景マスクを自動生成。ComfyUI ネイティブの BiRefNet 実装（`comfy.bg_removal_model`）を使用するため追加ライブラリ不要。**BiRefNet-v2**（dis5k / lite / hrsod / cod）にも対応し、パネルでモデルを選べる
 - **全ツール共通 Mode 切り替え** — Add / Erase（または Add / Subtract）をボタンクリックで即切り替え
 - **レイヤー管理** — 追加・削除・可視切替・add/subtract・ドラッグ並べ替え
 - **Undo/Redo** — 各レイヤー 30 段
@@ -29,7 +29,8 @@ ComfyUI 用のレイヤーベース・モーダルマスクエディタ。Photos
 - **BG ドロップゾーン** — モーダルフッターのドロップゾーンにクリック（ファイル選択）または画像ファイルをドロップして背景を設定。キャンバスエリアへのドロップにも対応
 - **New キャンバス** — ツールバーの `📄 New` ボタンで幅・高さを指定して新規の空キャンバスを作成。BG 読み込み・New どちらも実行後に新しいレイヤーを自動追加
 - **Load Image ボタン** — ノード上のボタンまたはプレビューエリアへのドロップで画像を読み込む。読み込んだ画像から自動的に Layer 1 を生成（グレースケール→アルファ変換）。新規読み込み時は既存マスクをクリア
-- **ノードプレビュー** — 常時表示（固定 160 px）。背景画像または Apply 後のマスクをプレビュー。画像未選択時はファイルドロップゾーンとして機能
+- **ノードプレビュー** — 常時表示（最小 160 px。ノードを大きくすると広がる）。背景画像または Apply 後のマスクをプレビュー。ファイルドロップゾーンとしても機能
+- **Nodes 2.0 対応** — ComfyUI の新しいノード表示（Modern Node Design / Nodes 2.0）とクラシック表示の両方で、プレビュー・ドロップ・ボタンが同じように使える
 - **IMG/MASK 切り替え** — ノード上のボタンで画像プレビュー ↔ マスクプレビューを切り替え。新規画像読み込み時は自動的に画像表示に切り替わる
 - **キャンバス外ドラッグ対応** — Shape/Paint 描画中にキャンバス端を越えてマウスが出ても描画継続（画像の端まで選択可能）
 
@@ -97,10 +98,14 @@ BiRefNet背景除去ツールを使う場合は、BiRefNet モデルを `ComfyUI
 ComfyUI/
 └── models/
     └── background_removal/
-        └── birefnet.safetensors    # または BiRefNet.safetensors / BiRefNet-general.safetensors
+        ├── birefnet.safetensors                     # BiRefNet（v1）
+        └── birefnet_v2_dis5k_bf16.safetensors       # BiRefNet-v2（任意。lite / hrsod / cod も可）
 ```
 
-- モデルは HuggingFace の `zhengpeng7/BiRefNet` からダウンロードできます
+- v1 は HuggingFace の [Comfy-Org/BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet)（`birefnet.safetensors`）、v2 は [Comfy-Org/BiRefNet-v2](https://huggingface.co/Comfy-Org/BiRefNet-v2) からダウンロードできます
+- BiRefNet-v2 の使い分け: `dis5k`＝汎用（髪の毛や細い線も残す）、`lite_dis5k`＝約2倍速い軽量版、`hrsod`＝高解像度写真の主被写体（解像度は自動で 2048）、`cod`＝背景に溶け込んだ被写体
+- **BiRefNet-v2 は ComfyUI 本体が v2 に対応している必要があります**（2026年12月以降の ComfyUI。未対応の場合はパネルに警告が出ます）。v2 の重みは DINOv3 ライセンスです
+- フォルダ内の .safetensors はすべてパネルのモデル一覧に表示されます。モデルを指定しないとき（Workflow Studio・Comic Creator の旧版など）は `birefnet.safetensors` → BiRefNet-v2 dis5k の順で選ばれます
 - ComfyUI が標準サポートする `comfy.bg_removal_model` を使用するため、追加ライブラリのインストールは不要です
 - ファイルが見つからない場合はツールパネルにエラーが表示されます。推論を実行するまでモデルはメモリにロードされません
 
@@ -216,6 +221,14 @@ ComfyUI を再起動すると、ノードメニューの `image/masking` カテ�
 | プロンプト | セグメント対象を英語で指定（例: "dog", "red ball"） |
 | Mode | Add（白で描画）/ Erase（マスクを消去） |
 
+#### WeVisOne-VL エンジン（任意）
+
+SAM3 パネル上部の **エンジン** で **WeVisOne-VL** を選ぶと、[WeVisOne-VL](https://huggingface.co/tencent/WeVisOne-VL-4B) の matting タスクで切り抜きます（Comic Creator の画像タブと同じ方式）。
+
+- 必要なもの: カスタムノード [ComfyUI-WeVisOne-VL](https://github.com/paralaif/ComfyUI-WeVisOne-VL) と、`models/text_encoders/` の `wevisone_vl_*.safetensors`（4B・int8 を優先して自動選択）
+- 「赤いコートの女の子」のように文章で対象を指定でき、境界がやわらかい（髪の毛などが半透明になる）アルファマットが得られます。候補はインスタンスごとに表示されます（スコアの代わりに番号）
+- 推論は ComfyUI のキューで実行されます（元画像は `input/mask_editor_wevisone/` に上書き保存）。初回はモデル読み込みのため時間がかかります
+
 ### BiRefNet背景除去ツール
 
 1. ツールバーの **🔲 (BG Remove)** を選択
@@ -225,6 +238,8 @@ ComfyUI を再起動すると、ノードメニューの `image/masking` カテ�
 
 | オプション | 説明 |
 |---|---|
+| モデル | `models/background_removal/` 内のモデル（`[v2]` は BiRefNet-v2）。選択は保存されます |
+| 解像度 | 推論時の正方形サイズ。自動＝モデルに合わせる（hrsod は 2048、他は 1024） |
 | Mode | Add（前景を白でマスク追加）/ Erase（前景領域のマスクを消去） |
 
 - モデルが初回ロード時（約1〜3秒）はボタンが無効化されスピナーが表示されます
@@ -319,8 +334,8 @@ comfyui-mask-editor/
 | POST | `/mask_editor/brushes/upload_abr` | ABR ファイル取り込み |
 | GET | `/mask_editor/sam3/status` | SAM3 ロード状態・利用可能モデル一覧（`models` 配列、ファイル名のみ） |
 | POST | `/mask_editor/sam3/segment` | テキストプロンプトでセグメンテーション実行（`model` フィールドでチェックポイント指定可） |
-| GET | `/mask_editor/birefnet/status` | BiRefNet ロード状態・モデルファイルの有無（`model_path` はファイル名のみ） |
-| POST | `/mask_editor/birefnet/remove_bg` | BiRefNet で背景除去を実行し、前景マスク（data URL PNG）を返す |
+| GET | `/mask_editor/birefnet/status` | BiRefNet ロード状態・既定モデル（`model_path`）・モデル一覧（`models`: `{name, kind, resolution}`）・`v2_supported` |
+| POST | `/mask_editor/birefnet/remove_bg` | BiRefNet で背景除去を実行し、前景マスク（data URL PNG）を返す。`model`（ファイル名）・`resolution`（32の倍数）は省略可 |
 
 ## デバッグ
 

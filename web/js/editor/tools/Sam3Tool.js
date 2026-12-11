@@ -1,10 +1,14 @@
 import { BaseTool } from "./BaseTool.js";
+import { runWevisoneMatting } from "../wevisone-client.js";
 
 export class Sam3Tool extends BaseTool {
     constructor(drawCanvas, bgCanvas) {
         super(drawCanvas, bgCanvas);
         this.mode      = "add";   // "add" | "erase"
         this.modelName = null;    // 選択中のモデルファイル名 (null = 自動選択)
+        // テキスト指定の切り抜きエンジン: "sam3" | "wevisone"（WeVisOne-VL / ComfyUI、ソフトな境界）
+        try { this.engine = localStorage.getItem("mask_editor_seg_engine") || "sam3"; } catch { this.engine = "sam3"; }
+        this.wevisModel = "";     // WeVisOne-VL の重み（clip_name）
         this.results   = [];      // [{mask_b64, score, area}, ...]
         this.isLoading = false;
         this.lastError = null;
@@ -34,6 +38,37 @@ export class Sam3Tool extends BaseTool {
             const json = await resp.json();
             if (json.error) throw new Error(json.error);
             this.results = json.masks || [];
+        } catch (err) {
+            this.lastError = err.message;
+            this.results   = [];
+        } finally {
+            this.isLoading = false;
+            this._notifyResultsChange();
+        }
+    }
+
+    setEngine(engine) {
+        this.engine = engine;
+        try { localStorage.setItem("mask_editor_seg_engine", engine); } catch {}
+    }
+
+    /**
+     * WeVisOne-VL でテキスト指定のアルファマットを作る。
+     * image: 元画像の Blob（PNG）。結果は SAM3 と同じ形 [{mask_b64, score, label}]。
+     */
+    async runWevisone(nodeId, image, prompt) {
+        this.isLoading = true;
+        this.lastError = null;
+        this._notifyResultsChange();
+
+        try {
+            if (!this.wevisModel) throw new Error("WeVisOne-VL not found");
+            this.results = await runWevisoneMatting({
+                image,
+                fileName: `me_wevisone_${String(nodeId).replace(/[^\w-]/g, "_")}.png`,
+                model:    this.wevisModel,
+                query:    prompt,
+            });
         } catch (err) {
             this.lastError = err.message;
             this.results   = [];

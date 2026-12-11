@@ -15,8 +15,8 @@ A layer-based modal mask editor for ComfyUI. Create and edit masks with Photosho
 - **Text tool** — Place text-shaped masks with font, size, Bold/Italic, alignment options
 - **Vector tool** — Draw smooth closed paths with Catmull-Rom splines
 - **Shape tool** — Draw rectangles and ellipses by dragging. Shift+drag for square/circle from centre
-- **SAM3 tool** — AI segmentation with text prompt (SAM3 / SAM3.1). Model selector dropdown, candidate mask thumbnails, click to apply to layer
-- **BiRefNet background removal** — One-click foreground mask generation. Uses ComfyUI's native `comfy.bg_removal_model` — no extra libraries required
+- **SAM3 tool** — AI segmentation with text prompt (SAM3 / SAM3.1). Model selector dropdown, candidate mask thumbnails, click to apply to layer. Switch the engine to **WeVisOne-VL** to cut out a target described in a sentence as a soft alpha matte
+- **BiRefNet background removal** — One-click foreground mask generation. Uses ComfyUI's native `comfy.bg_removal_model` — no extra libraries required. Supports **BiRefNet-v2** (dis5k / lite / hrsod / cod) with a model selector
 - **Mode toggle for all tools** — Switch Add / Erase (or Add / Subtract) with a button click
 - **Layer management** — Add, delete, toggle visibility, add/subtract, drag to reorder
 - **Undo/Redo** — 30 levels per layer
@@ -28,7 +28,8 @@ A layer-based modal mask editor for ComfyUI. Create and edit masks with Photosho
 - **BG drop zone** — Click or drop an image file onto the footer BG zone to set background. Canvas area drop also supported
 - **New canvas** — Create a blank canvas with specified width/height via the `📄 New` toolbar button
 - **Load Image button** — Load an image via the node button or by dropping a file onto the preview area. Automatically generates Layer 1 from the image (grayscale → alpha conversion). Clears existing mask layers on new image load
-- **Node preview** — Always visible (fixed 160 px). Previews the background image or applied mask. Acts as a file drop zone when no image is loaded
+- **Node preview** — Always visible (at least 160 px; grows with the node). Previews the background image or applied mask. Also acts as a file drop zone
+- **Nodes 2.0 support** — Preview, drop and buttons work the same in ComfyUI's Modern Node Design (Nodes 2.0) and the classic canvas
 - **IMG/MASK toggle** — Switch between image and mask preview on the node. Automatically switches to image view when a new image is loaded
 - **Out-of-canvas drag** — Drawing continues when the mouse leaves the canvas edge (select all the way to image borders)
 - **i18n (Multilingual)** — Switch between English, Japanese, and Chinese via the language selector in the footer. Setting is saved to `localStorage`
@@ -97,10 +98,14 @@ To use BiRefNet background removal, place the model in `ComfyUI/models/backgroun
 ComfyUI/
 └── models/
     └── background_removal/
-        └── birefnet.safetensors    # or BiRefNet.safetensors / BiRefNet-general.safetensors
+        ├── birefnet.safetensors                     # BiRefNet (v1)
+        └── birefnet_v2_dis5k_bf16.safetensors       # BiRefNet-v2 (optional; lite / hrsod / cod also work)
 ```
 
-- Download from HuggingFace `zhengpeng7/BiRefNet`
+- Download v1 from [Comfy-Org/BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet) (`birefnet.safetensors`) and v2 from [Comfy-Org/BiRefNet-v2](https://huggingface.co/Comfy-Org/BiRefNet-v2)
+- BiRefNet-v2 variants: `dis5k` = general (keeps hair and thin lines), `lite_dis5k` = about 2x faster, `hrsod` = main subject of high-res photos (resolution auto-set to 2048), `cod` = subjects that blend into the background
+- **BiRefNet-v2 needs a ComfyUI that supports it** (December 2026 or later; the panel shows a warning otherwise). The v2 weights are under the DINOv3 license
+- Every .safetensors in the folder appears in the panel's model list. When no model is specified (e.g. older Workflow Studio / Comic Creator), `birefnet.safetensors` is used first, then BiRefNet-v2 dis5k
 - Uses ComfyUI's built-in `comfy.bg_removal_model` — no extra packages needed
 - If the file is missing, an error is shown in the tool panel. The model is not loaded until inference is run
 
@@ -216,6 +221,14 @@ A blue dashed preview is shown while dragging.
 | Prompt | Target object in English (e.g. "dog", "red ball") |
 | Mode | Add (white paint) / Erase (remove mask area) |
 
+#### WeVisOne-VL engine (optional)
+
+Choose **WeVisOne-VL** in the **Engine** selector at the top of the SAM3 panel to cut out with the matting task of [WeVisOne-VL](https://huggingface.co/tencent/WeVisOne-VL-4B) (same approach as Comic Creator's Image tab).
+
+- Requires the custom node [ComfyUI-WeVisOne-VL](https://github.com/paralaif/ComfyUI-WeVisOne-VL) and `wevisone_vl_*.safetensors` in `models/text_encoders/` (4B int8 is picked first)
+- Describe the target in a sentence such as "the girl in a red coat"; the result is a soft alpha matte (hair becomes semi-transparent). One candidate per instance (numbered instead of scored)
+- Inference runs in the ComfyUI queue (the source image is overwritten in `input/mask_editor_wevisone/`). The first run takes longer while the model loads
+
 ### BiRefNet Background Removal Tool
 
 1. Select **🔲 (BG Remove)** in the toolbar
@@ -225,6 +238,8 @@ A blue dashed preview is shown while dragging.
 
 | Option | Description |
 |--------|-------------|
+| Model | Model in `models/background_removal/` (`[v2]` = BiRefNet-v2). The choice is remembered |
+| Resolution | Square inference size. Auto = per model (2048 for hrsod, otherwise 1024) |
 | Mode | Add (add foreground as white mask) / Erase (erase foreground area from mask) |
 
 - On first load (~1–3 s) the button is disabled and a spinner is shown
@@ -318,8 +333,8 @@ comfyui-mask-editor/
 | POST | `/mask_editor/brushes/upload_abr` | Import ABR file |
 | GET | `/mask_editor/sam3/status` | SAM3 load state and available model list |
 | POST | `/mask_editor/sam3/segment` | Run segmentation with text prompt |
-| GET | `/mask_editor/birefnet/status` | BiRefNet load state and model file presence |
-| POST | `/mask_editor/birefnet/remove_bg` | Run background removal, returns foreground mask PNG |
+| GET | `/mask_editor/birefnet/status` | BiRefNet load state, default model (`model_path`), model list (`models`: `{name, kind, resolution}`), `v2_supported` |
+| POST | `/mask_editor/birefnet/remove_bg` | Run background removal, returns foreground mask PNG. Optional `model` (filename) and `resolution` (multiple of 32) |
 
 ## Debugging
 

@@ -318,7 +318,8 @@ if _server_available:
     @PromptServer.instance.routes.post("/mask_editor/birefnet/remove_bg")
     async def birefnet_remove_bg(request: web.Request) -> web.Response:
         """
-        POST {"node_id": "123"}
+        POST {"node_id": "123", "model": "birefnet_v2_dis5k_bf16.safetensors"?, "resolution": 1024?}
+        model / resolution は省略可（省略時は既定モデル・モデルに合わせた解像度）。
         Returns {"mask_b64": "data:image/png;base64,..."} — white=foreground, black=background
         """
         try:
@@ -327,6 +328,16 @@ if _server_available:
             return web.json_response({"error": "payload too large"}, status=413)
         except Exception:
             return web.json_response({"error": "invalid json"}, status=400)
+
+        model_name = str(data.get("model") or "").strip() or None
+        resolution = data.get("resolution")
+        if resolution in ("", "auto"):
+            resolution = None
+        if resolution is not None:
+            try:
+                resolution = int(resolution)
+            except (TypeError, ValueError):
+                return web.json_response({"error": "invalid resolution"}, status=400)
 
         node_id   = str(data.get("node_id", ""))
         cached    = _node_cache.get(node_id, {})
@@ -342,13 +353,20 @@ if _server_available:
             return web.json_response({"error": "image decode failed"}, status=500)
 
         try:
-            from .birefnet_inference import run_inference
+            from .birefnet_inference import run_inference, BiRefNetError
+        except Exception:
+            log.exception("BiRefNet import failed")
+            return web.json_response({"error": "BiRefNet unavailable"}, status=500)
+        try:
             import asyncio
             import functools
             loop     = asyncio.get_event_loop()
-            fn       = functools.partial(run_inference, image_pil)
+            fn       = functools.partial(run_inference, image_pil, model_name, resolution)
             mask_b64 = await loop.run_in_executor(None, fn)
             return web.json_response({"mask_b64": mask_b64})
+        except BiRefNetError as e:
+            log.warning("BiRefNet: %s", e)
+            return web.json_response({"error": str(e)}, status=400)
         except Exception:
             log.exception("BiRefNet inference failed")
             return web.json_response({"error": "inference failed"}, status=500)

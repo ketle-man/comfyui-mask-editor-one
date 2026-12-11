@@ -4,6 +4,54 @@ Mask Editor One の開発記録。新しいエントリは上に追加する。
 
 ---
 
+## 2026-12-11 — v0.1.14: BiRefNet-v2 対応・SAM3 パネルに WeVisOne-VL エンジン・Nodes 2.0 対応
+
+### 概要
+
+- **BiRefNet-v2**: ComfyUI 本体(2026-12, `5fd7777a7 feat: Support BiRefNet-v2`)の `comfy.bg_removal_model.load` が state_dict のキーで v1 / v2 / v2 lite を判別するようになったので、こちらは「どのファイルを読むか」を選べるようにしただけ。従来は `birefnet.safetensors` 固定の優先順で、v2 を置いても使われなかった。
+  - `birefnet_inference.py`: `background_removal` の全フォルダ(サブフォルダ含む)の .safetensors を一覧化(`list_models`)。`run_inference(image, model_name, resolution)`。モデル名は一覧にある名前だけ受け付ける(パストラバーサル対策)。切り替え時は前のモデルを手放してから読む(LoadedModel は weakref なので参照を切って `cleanup_models`)。
+  - 解像度は自動でモデルに合わせる(hrsod は 2048、他は 1024。Comfy-Org のテンプレートのノートに合わせた)。`encode_image(image_size=)` の無い古い ComfyUI では引数なしで呼ぶ。
+  - 既定モデル(モデル指定なし = WFS・CC 旧版)は従来どおり v1 を先に、無ければ v2 dis5k → lite。
+  - 読めないファイル・v2 未対応の ComfyUI は `BiRefNetError` で理由をそのまま返す(以前は "inference failed" だけ)。
+  - `/birefnet/status` に `models` / `loaded_model` / `v2_supported` を追加。`/birefnet/remove_bg` に `model` / `resolution`(省略可)。
+  - パネル: モデル選択(`[v2]` 表示、localStorage に保存)・解像度(自動/1024/1536/2048)。
+- **WeVisOne-VL**: Comic Creator の画像タブ(`static/js/wevisone-client.js`)と同じく、ブラウザから ComfyUI の `/prompt` に `WeVisOneVLLoader` → `WeVisOneVLPerceive(task=matting, individual_masks=true)` → `MaskToImage` → `PreviewImage` を投げる。サーバー側の変更なし。
+  - `web/js/editor/wevisone-client.js` を新設(CC 版の移植。アップロード先は `input/mask_editor_wevisone/me_wevisone_<node_id>.png` を上書き)。
+  - SAM3 パネル上部に「エンジン」(SAM3 / WeVisOne-VL、localStorage に保存)。WeVisOne は元画像(`_bgImage`)を原寸 PNG にして渡す。候補サムネイルはスコアの代わりに番号。
+  - 何も見つからないと MaskToImage が空バッチで落ちる(`with size 0`)ので該当なしとして扱う(CC と同じ)。
+- Comic Creator の画像タブ「背景削除」にも BiRefNet のモデル選択を追加(CC 側のコミット)。
+
+### Nodes 2.0（Vue ノード）対応
+
+ComfyUI フロントエンド 1.61.13 の「Modern Node Design (Nodes 2.0)」（`Comfy.VueNodes.Enabled`）で、ノードが DOM（Vue）で描かれると次が壊れていた。
+
+- プレビュー: `onDrawForeground` の canvas 描画は Vue ノードでは見えず、空白だけ残る
+- ドロップ: canvas 要素に capture で付けた dragover/drop をグラフ座標で判定していたが、Vue ノードの上ではイベントが canvas に来ない
+- `layer_data`: canvas 用の `draw` / `computeSize` 上書きは Vue では効かず、空の行が残る
+
+直し方（[web/js/maskEditor.js](web/js/maskEditor.js)）:
+
+- プレビューを `addDOMWidget("mask_preview", …)` の DOM 要素にした（クラシック・Nodes 2.0 共通）。ドロップもこの要素で受ける。`serialize: false` なので `widgets_values` は従来と同じ6要素（既存ワークフローと互換）。
+- 高さは `getMinHeight` = 160 だけ指定し、要素は `height:100%`。クラシックはノードを伸ばすとプレビューも伸び、Nodes 2.0 はフロントが付ける高さ変更ハンドルで伸ばせる。`img` は絶対配置（固有サイズが Vue の flex に効いてノードからはみ出したため）。
+- `_bgImg` / `_maskImg` / `_previewMode` をアクセサにして、代入でプレビューと表示切替ボタンの表記を更新する。Workflow Studio（`node_sets_menu.js`）がこれらを直接代入しているので、外部側の変更なしで反映される。ボタンは `name` と `label` の両方を更新（Vue も追従することを確認）。
+- `layer_data` は `w.hidden = true`（新しいフロントでは canvas・Vue・パネルすべてで非表示になる）。旧フロント向けに従来の上書きも残した。
+- canvas のドロップハンドラ・`_graphPos` / `_inPreview`・`onDrawForeground` は削除。`onDrawBackground` の no-op（自動プレビュー抑制）は残す。
+
+確認（ComfyUI_5 / 8189、Playwright）: Nodes 2.0 とクラシックの両方で、新規ノード → 画像ドロップ（ComfyUI 本体のドロップ処理に渡らない）→ IMAGE 表示、エディタで Apply → MASK 表示・ボタン表記の切り替え、WFS と同じ `_previewMode` 直接代入、保存→開き直しで画像とマスクのプレビュー復元、クラシックでノードを伸ばすとプレビューが 144→245px。ユーザー設定 `Comfy.VueNodes.Enabled` は元が ON で、テスト後 ON に戻した。
+
+### 確認
+
+- ComfyUI_5 の venv(`--cpu`、起動中の ComfyUI と GPU を取り合って OOM になるため)で `birefnet_inference` を単体実行: `birefnet_v2_lite_dis5k_bf16` → v1 → 既定(v1 再利用)の切り替え、合成画像(青地に黄色の円)で中心 254 / 角 0。`../evil.safetensors` と resolution=1000 は拒否。
+- ComfyUI_5(8189)で Playwright: クライアント単体で matting(約25秒、中心 254 / 角 0、ラベル "yellow circle")。モーダルの SAM3 パネルでエンジンを WeVisOne-VL にして Segment → 候補1件 → クリックでレイヤーに適用。
+- ComfyUI_5 再起動後: `/birefnet/status` に `models`・`v2_supported: true`。モーダルの BiRefNet パネルでモデル一覧（`[v2]` 付き）と解像度が出て、v2 lite → v1 の順に Remove BG（GPU で各約3.5秒、中心 254 / 角 0、ステータスに読み込み中のモデル名）。
+- 注: モーダルを開いた直後の描画キャンバスには元画像の輝度から作ったマスクが入っている(既存の `_imageToMaskLayer`)ので、角の値は 0 にならない。
+
+### 変更ファイル
+
+- [birefnet_inference.py](birefnet_inference.py)、[server.py](server.py)、[web/js/editor/wevisone-client.js](web/js/editor/wevisone-client.js)(新規)、[MaskEditorModal.js](web/js/editor/MaskEditorModal.js)、[Sam3Tool.js](web/js/editor/tools/Sam3Tool.js)、[BiRefNetTool.js](web/js/editor/tools/BiRefNetTool.js)、[i18n.js](web/js/editor/i18n.js)、[maskEditor.js](web/js/maskEditor.js)、README 3言語、pyproject.toml(0.1.14)
+
+---
+
 ## 2026-11-28 — v0.1.13: BiRefNet のモデルを extra_model_paths のフォルダからも探す
 
 ### 概要

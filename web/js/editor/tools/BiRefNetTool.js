@@ -7,10 +7,18 @@ export class BiRefNetTool extends BaseTool {
         this.isLoading = false;
         this.lastError = null;
         this._onStateChange = null;
+        // models/background_removal/ 内のファイル名（null = サーバーの既定）と推論解像度（null = モデルに合わせて自動）
+        try { this.modelName = localStorage.getItem("mask_editor_birefnet_model") || null; } catch { this.modelName = null; }
+        this.resolution = null;
     }
 
     onStateChange(fn) {
         this._onStateChange = fn;
+    }
+
+    setModel(name) {
+        this.modelName = name || null;
+        try { localStorage.setItem("mask_editor_birefnet_model", name || ""); } catch {}
     }
 
     _notify() {
@@ -27,7 +35,7 @@ export class BiRefNetTool extends BaseTool {
             const resp = await fetch("/mask_editor/birefnet/remove_bg", {
                 method:  "POST",
                 headers: { "Content-Type": "application/json" },
-                body:    JSON.stringify({ node_id: nodeId }),
+                body:    JSON.stringify({ node_id: nodeId, model: this.modelName, resolution: this.resolution }),
             });
             const json = await resp.json();
             if (json.error) throw new Error(json.error);

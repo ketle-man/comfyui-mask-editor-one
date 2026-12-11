@@ -15,8 +15,8 @@ ComfyUI 的分层模态蒙版编辑器。使用类似 Photoshop 的操作创建�
 - **文字工具** — 指定字体、大小、粗体/斜体、对齐方式，将文字形状作为蒙版放置
 - **矢量工具** — 使用 Catmull-Rom 样条绘制平滑闭合路径
 - **形状工具** — 拖动绘制矩形和椭圆。Shift+拖动从中心绘制正方形/正圆
-- **SAM3 工具** — 文本提示 AI 分割（SAM3 / SAM3.1）。模型选择下拉菜单，候选蒙版缩略图，点击应用到图层
-- **BiRefNet 去背景** — 一键生成前景蒙版。使用 ComfyUI 原生 `comfy.bg_removal_model`，无需额外库
+- **SAM3 工具** — 文本提示 AI 分割（SAM3 / SAM3.1）。模型选择下拉菜单，候选蒙版缩略图，点击应用到图层。将引擎切换为 **WeVisOne-VL** 后，可用一句话指定目标，得到边缘柔和的 Alpha 遮罩
+- **BiRefNet 去背景** — 一键生成前景蒙版。使用 ComfyUI 原生 `comfy.bg_removal_model`，无需额外库。支持 **BiRefNet-v2**（dis5k / lite / hrsod / cod），可在面板中选择模型
 - **所有工具共享模式切换** — 点击按钮即可切换 添加 / 擦除（或 添加 / 减去）
 - **图层管理** — 添加、删除、切换显示、加减、拖动排序
 - **撤销/重做** — 每图层 30 级
@@ -28,7 +28,8 @@ ComfyUI 的分层模态蒙版编辑器。使用类似 Photoshop 的操作创建�
 - **BG 拖放区** — 点击或拖放图像文件到页脚 BG 区域设置背景图像，也支持拖放到画布区域
 - **新建画布** — 通过工具栏 `📄 新建` 按钮指定宽高创建空白画布
 - **Load Image 按钮** — 通过节点按钮或向预览区域拖放文件来加载图像。自动从图像生成 Layer 1（灰度→Alpha 转换）。加载新图像时清除现有蒙版图层
-- **节点预览** — 始终显示（固定 160 px）。预览背景图像或应用后的蒙版。未选择图像时作为文件拖放区使用
+- **节点预览** — 始终显示（最小 160 px，随节点放大而扩展）。预览背景图像或应用后的蒙版。也可作为文件拖放区使用
+- **支持 Nodes 2.0** — 在 ComfyUI 的新节点显示（Modern Node Design / Nodes 2.0）和经典显示中，预览、拖放和按钮均可同样使用
 - **图像/蒙版切换** — 在节点上切换图像预览和蒙版预览。加载新图像时自动切换为图像显示
 - **画布外拖动** — 绘制时鼠标超出画布边缘也能继续（可选择到图像边缘）
 - **i18n 多语言** — 通过页脚语言选择器切换英语、日语、中文。设置保存到 `localStorage`
@@ -97,10 +98,14 @@ ComfyUI/
 ComfyUI/
 └── models/
     └── background_removal/
-        └── birefnet.safetensors    # 或 BiRefNet.safetensors / BiRefNet-general.safetensors
+        ├── birefnet.safetensors                     # BiRefNet（v1）
+        └── birefnet_v2_dis5k_bf16.safetensors       # BiRefNet-v2（可选；lite / hrsod / cod 亦可）
 ```
 
-- 从 HuggingFace `zhengpeng7/BiRefNet` 下载
+- v1 从 [Comfy-Org/BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet)（`birefnet.safetensors`）下载，v2 从 [Comfy-Org/BiRefNet-v2](https://huggingface.co/Comfy-Org/BiRefNet-v2) 下载
+- BiRefNet-v2 用途：`dis5k`＝通用（保留头发和细线），`lite_dis5k`＝约快 2 倍的轻量版，`hrsod`＝高分辨率照片的主体（分辨率自动为 2048），`cod`＝与背景融合的主体
+- **BiRefNet-v2 需要 ComfyUI 本体支持 v2**（2026 年 12 月以后的 ComfyUI；不支持时面板会显示警告）。v2 权重采用 DINOv3 许可证
+- 文件夹中的所有 .safetensors 都会显示在面板的模型列表中。未指定模型时（如旧版 Workflow Studio / Comic Creator），依次使用 `birefnet.safetensors` → BiRefNet-v2 dis5k
 - 使用 ComfyUI 内置的 `comfy.bg_removal_model`，无需额外安装库
 - 文件不存在时，工具面板会显示错误。运行推理前不会加载模型
 
@@ -216,6 +221,14 @@ ComfyUI/
 | Prompt | 用英语指定分割目标（如 "dog"、"red ball"） |
 | Mode | 添加（白色绘制）/ 擦除（清除蒙版区域） |
 
+#### WeVisOne-VL 引擎（可选）
+
+在 SAM3 面板顶部的 **引擎** 中选择 **WeVisOne-VL**，即可使用 [WeVisOne-VL](https://huggingface.co/tencent/WeVisOne-VL-4B) 的 matting 任务进行抠图（与 Comic Creator 图像标签页相同的方式）。
+
+- 需要自定义节点 [ComfyUI-WeVisOne-VL](https://github.com/paralaif/ComfyUI-WeVisOne-VL)，以及 `models/text_encoders/` 中的 `wevisone_vl_*.safetensors`（优先自动选择 4B int8）
+- 可以用一句话指定目标（如“穿红色外套的女孩”），得到边缘柔和的 Alpha 遮罩（头发等呈半透明）。按实例显示候选（以编号代替分数）
+- 推理在 ComfyUI 队列中执行（原图覆盖保存到 `input/mask_editor_wevisone/`）。首次运行需加载模型，耗时较长
+
 ### BiRefNet 去背景工具
 
 1. 在工具栏选择 **🔲（去背景）**
@@ -225,6 +238,8 @@ ComfyUI/
 
 | 选项 | 说明 |
 |------|------|
+| 模型 | `models/background_removal/` 中的模型（`[v2]` 为 BiRefNet-v2）。选择会被保存 |
+| 分辨率 | 推理时的正方形尺寸。自动＝按模型（hrsod 为 2048，其他为 1024） |
 | Mode | 添加（前景添加为白色蒙版）/ 擦除（从蒙版中擦除前景区域） |
 
 - 首次加载时（约 1–3 秒）按钮禁用并显示加载动画
@@ -318,8 +333,8 @@ comfyui-mask-editor/
 | POST | `/mask_editor/brushes/upload_abr` | 导入 ABR 文件 |
 | GET | `/mask_editor/sam3/status` | SAM3 加载状态和可用模型列表 |
 | POST | `/mask_editor/sam3/segment` | 使用文本提示运行分割 |
-| GET | `/mask_editor/birefnet/status` | BiRefNet 加载状态和模型文件是否存在 |
-| POST | `/mask_editor/birefnet/remove_bg` | 运行去背景，返回前景蒙版 PNG |
+| GET | `/mask_editor/birefnet/status` | BiRefNet 加载状态、默认模型（`model_path`）、模型列表（`models`: `{name, kind, resolution}`）、`v2_supported` |
+| POST | `/mask_editor/birefnet/remove_bg` | 运行去背景，返回前景蒙版 PNG。可选 `model`（文件名）和 `resolution`（32 的倍数） |
 
 ## 调试
 

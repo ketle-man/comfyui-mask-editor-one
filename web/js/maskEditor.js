@@ -1,4 +1,4 @@
-// v0.1.6
+// v0.1.14
 import { app } from "../../../scripts/app.js";
 import { MaskEditorModal } from "./editor/MaskEditorModal.js";
 import { t } from "./editor/i18n.js";
@@ -38,6 +38,9 @@ function hideLayerDataWidget(node) {
         w.element.style.height  = "0";
         w.element.style.overflow = "hidden";
     }
+    // Nodes 2.0（Vue ノード）・新しいフロントエンドは hidden を見る（canvas でも非表示になる）
+    try { w.hidden = true; } catch {}
+    // 旧フロントエンド（canvas 描画）向け
     w.draw = () => {};
     w.computeSize = () => [0, -4];
 }
@@ -88,19 +91,17 @@ app.registerExtension({
                 _loadImage(maskDataUrl).then(img => {
                     node._maskImg = img;
                     node._previewMode = "mask";
-                    // mask表示中 → ボタンは「画像に切り替え」を示す
-                    if (node._viewWidget) node._viewWidget.name = t("node.showImage");
-                    _resizeNode(node);
-                    node.setDirtyCanvas(true, true);
                 });
             });
 
             // ─── 状態 ──────────────────────────────────────
+            // _bgImg / _maskImg / _previewMode は代入されるとプレビューを更新する
+            // （Workflow Studio 等の外部連携もこれらを直接代入するため、アクセサで拾う）
             node._bgDataUrl     = null;   // BG 選択画像の data URL
-            node._bgImg         = null;   // BG Image オブジェクト
             node._maskDataUrl   = null;   // Apply 後のマスクプレビュー data URL
-            node._maskImg       = null;   // マスク Image オブジェクト
-            node._previewMode   = "image"; // "image" | "mask"
+            _defineReactive(node, "_bgImg",       null);    // BG Image オブジェクト
+            _defineReactive(node, "_maskImg",     null);    // マスク Image オブジェクト
+            _defineReactive(node, "_previewMode", "image"); // "image" | "mask"
 
             // ─── BG ボタン ─────────────────────────────────
             const bgWidget = node.addWidget("button", t("node.loadImage"), null, () => {
@@ -120,9 +121,6 @@ app.registerExtension({
             // ボタン名は「次にクリックすると切り替わる先」を示す
             const viewWidget = node.addWidget("button", t("node.showMask"), null, () => {
                 node._previewMode = node._previewMode === "image" ? "mask" : "image";
-                viewWidget.name   = node._previewMode === "image" ? t("node.showMask") : t("node.showImage");
-                _resizeNode(node);
-                node.setDirtyCanvas(true, true);
             });
             node._viewWidget = viewWidget;
 
@@ -135,85 +133,11 @@ app.registerExtension({
             };
             node._editMaskWidget = node.addWidget("button", t("node.editMask"), null, () => openMaskEditor(node));
 
-            // ─── プレビュー描画（常時表示・ドロップゾーン兼用） ───
-            node.onDrawForeground = function (ctx) {
-                if (this.flags.collapsed) return;
-
-                const margin = 6;
-                const x = margin;
-                const y = this.size[1] - PREVIEW_H - margin;
-                const w = this.size[0] - margin * 2;
-                const h = PREVIEW_H;
-
-                ctx.fillStyle = "#111";
-                ctx.fillRect(x, y, w, h);
-
-                const img = this._previewMode === "mask" ? this._maskImg : this._bgImg;
-                if (img) {
-                    const scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
-                    const dw = img.naturalWidth  * scale;
-                    const dh = img.naturalHeight * scale;
-                    const dx = x + (w - dw) / 2;
-                    const dy = y + (h - dh) / 2;
-                    ctx.drawImage(img, dx, dy, dw, dh);
-
-                    ctx.fillStyle = "rgba(0,0,0,0.55)";
-                    ctx.fillRect(x, y, 52, 16);
-                    ctx.fillStyle = "#ccc";
-                    ctx.font = "10px sans-serif";
-                    ctx.fillText(this._previewMode === "image" ? "IMAGE" : "MASK", x + 4, y + 11);
-                } else {
-                    ctx.strokeStyle = "#444";
-                    ctx.lineWidth = 1;
-                    ctx.setLineDash([4, 4]);
-                    ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
-                    ctx.setLineDash([]);
-                    ctx.fillStyle = "#666";
-                    ctx.font = "12px sans-serif";
-                    ctx.textAlign = "center";
-                    ctx.textBaseline = "middle";
-                    ctx.fillText("Drop image here", x + w / 2, y + h / 2);
-                    ctx.textAlign = "left";
-                    ctx.textBaseline = "alphabetic";
-                }
-            };
-
-            // ─── プレビューエリアへのファイルドロップ ─────────
-            const _cnvEl = app.canvas.canvas;
-
-            const _onDragOver = (e) => {
-                if (!e.dataTransfer?.items) return;
-                const hasImg = [...e.dataTransfer.items].some(
-                    it => it.kind === "file" && it.type.startsWith("image/")
-                );
-                if (!hasImg) return;
-                const [gx, gy] = _graphPos(e);
-                if (_inPreview(node, gx, gy)) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    e.dataTransfer.dropEffect = "copy";
-                }
-            };
-
-            const _onDrop = (e) => {
-                const [gx, gy] = _graphPos(e);
-                if (!_inPreview(node, gx, gy)) return;
-                const file = [...(e.dataTransfer?.files ?? [])].find(
-                    f => f.type.startsWith("image/")
-                );
-                if (!file) return;
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
-                _loadFileAsBg(node, file);
-            };
-
-            _cnvEl.addEventListener("dragover", _onDragOver, { capture: true });
-            _cnvEl.addEventListener("drop",     _onDrop,     { capture: true });
-            node._cleanupDropHandlers = () => {
-                _cnvEl.removeEventListener("dragover", _onDragOver, { capture: true });
-                _cnvEl.removeEventListener("drop",     _onDrop,     { capture: true });
-            };
+            // ─── プレビュー（常時表示・ドロップゾーン兼用） ───
+            // canvas への直接描画（onDrawForeground）は Nodes 2.0（Vue ノード）では表示されないため、
+            // クラシック表示・Nodes 2.0 の両方で出る DOM ウィジェットにする。
+            _addPreviewWidget(node);
+            _refreshPreview(node);
 
             _resizeNode(node);
             return r;
@@ -223,7 +147,7 @@ app.registerExtension({
         // onDrawBackground は毎フレーム呼ばれ nodeOutputStore から node.imgs を設定するため
         // onExecuted での null クリアでは効果がなく、ここで完全にスキップする必要がある
         nodeType.prototype.onDrawBackground = function () {
-            // no-op: 独自プレビューは onDrawForeground で描画するため自動プレビューは不要
+            // no-op: 独自プレビューは DOM ウィジェットで表示するため自動プレビューは不要
         };
 
         // ワークフロー読み込み後も layer_data を非表示に保つ
@@ -240,53 +164,133 @@ app.registerExtension({
             })();
         };
 
-        // ノード削除時にモーダルキャッシュ・コールバック・ドロップハンドラをクリア
+        // ノード削除時にモーダルキャッシュ・コールバックをクリア
         const origOnRemoved = nodeType.prototype.onRemoved;
         nodeType.prototype.onRemoved = function () {
             _modalCache.delete(this.id);
             unregisterMaskPreviewCallback(this);
-            this._cleanupDropHandlers?.();
             if (origOnRemoved) origOnRemoved.apply(this, arguments);
         };
     },
 });
 
-// プレビューエリアは常時表示 — 常に PREVIEW_H を加算
+// プレビューは DOM ウィジェット（高さは computeSize に含まれる）
 function _resizeNode(node) {
     const base = node.computeSize();
 
     const currentWidth = node.size?.[0] ?? base[0];
     const currentHeight = node.size?.[1] ?? base[1];
 
-    const minHeight = base[1] + PREVIEW_H + 8;
-
     // Preserve any manual resizing. Only grow the node if it is too
     // small to fit the widgets and preview area.
     node.size[0] = Math.max(currentWidth, base[0]);
-    node.size[1] = Math.max(currentHeight, minHeight);
+    node.size[1] = Math.max(currentHeight, base[1]);
 }
 
-// イベント座標をグラフ座標に変換
-function _graphPos(e) {
-    const cnv = app.canvas.canvas;
-    const rect = cnv.getBoundingClientRect();
-    const ds   = app.canvas.ds;
-    const ratio = cnv.width / rect.width;
-    const cx = (e.clientX - rect.left) * ratio;
-    const cy = (e.clientY - rect.top)  * ratio;
-    return [cx / ds.scale - ds.offset[0], cy / ds.scale - ds.offset[1]];
+// 代入されたらプレビューを更新するプロパティを定義する
+function _defineReactive(node, key, initial) {
+    let value = initial;
+    Object.defineProperty(node, key, {
+        configurable: true,
+        enumerable:   true,
+        get() { return value; },
+        set(v) {
+            if (v === value) return;
+            value = v;
+            _refreshPreview(node);
+        },
+    });
 }
 
-// グラフ座標がノードのプレビューエリア内かどうか判定
-function _inPreview(node, gx, gy) {
-    if (node.flags?.collapsed) return false;
-    const m = 6;
-    return (
-        gx >= node.pos[0] + m &&
-        gx <= node.pos[0] + node.size[0] - m &&
-        gy >= node.pos[1] + node.size[1] - PREVIEW_H - m &&
-        gy <= node.pos[1] + node.size[1] - m
-    );
+// プレビュー用の DOM ウィジェット
+function _addPreviewWidget(node) {
+    const root = document.createElement("div");
+    root.className = "me-node-preview";
+    root.style.cssText =
+        // 高さはフロントエンドに任せる（クラシックはノードの高さ、Nodes 2.0 は高さ変更ハンドルで伸びる）
+        `position:relative;width:100%;height:100%;min-height:${PREVIEW_H}px;` +
+        "background:#111;border-radius:4px;overflow:hidden;box-sizing:border-box;";
+
+    const img = document.createElement("img");
+    img.alt = "";
+    img.draggable = false;
+    // 絶対配置にして画像の固有サイズがレイアウト（Nodes 2.0 の flex）に影響しないようにする
+    img.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;pointer-events:none;";
+
+    const badge = document.createElement("div");
+    badge.style.cssText =
+        "position:absolute;left:0;top:0;padding:2px 6px;font:10px sans-serif;color:#ccc;" +
+        "background:rgba(0,0,0,0.55);pointer-events:none;display:none;";
+
+    const empty = document.createElement("div");
+    empty.textContent = t("node.dropImage");
+    empty.style.cssText =
+        "position:absolute;inset:1px;display:flex;align-items:center;justify-content:center;" +
+        "border:1px dashed #444;border-radius:4px;color:#666;font:12px sans-serif;pointer-events:none;";
+
+    root.append(img, badge, empty);
+
+    // ─── ファイルドロップ ───
+    const hasImageFile = (e) =>
+        [...(e.dataTransfer?.items ?? [])].some(it => it.kind === "file" && it.type.startsWith("image/"));
+    const setHover = (on) => { root.style.outline = on ? "2px solid #4a90d9" : ""; };
+    root.addEventListener("dragover", (e) => {
+        if (!hasImageFile(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        setHover(true);
+    });
+    root.addEventListener("dragleave", () => setHover(false));
+    root.addEventListener("drop", (e) => {
+        setHover(false);
+        const file = [...(e.dataTransfer?.files ?? [])].find(f => f.type.startsWith("image/"));
+        if (!file) return;
+        // ComfyUI 本体のドロップ処理（ワークフロー読み込み・LoadImage ノード追加）に渡さない
+        e.preventDefault();
+        e.stopPropagation();
+        _loadFileAsBg(node, file);
+    });
+
+    node._previewEls = { root, img, badge, empty };
+    const widget = node.addDOMWidget("mask_preview", "mask_preview", root, {
+        serialize:    false,
+        hideOnZoom:   false,
+        getValue:     () => undefined,
+        setValue:     () => {},
+        getMinHeight: () => PREVIEW_H,
+    });
+    widget.serialize = false;
+    return widget;
+}
+
+// プレビュー表示と切り替えボタンの表記を現在の状態に合わせる
+function _refreshPreview(node) {
+    const els = node._previewEls;
+    const mode = node._previewMode;
+    if (els) {
+        const src = (mode === "mask" ? node._maskImg : node._bgImg)?.src;
+        if (src) {
+            if (els.img.getAttribute("src") !== src) els.img.src = src;
+            els.img.style.display   = "";
+            els.badge.style.display = "";
+            els.badge.textContent   = mode === "mask" ? "MASK" : "IMAGE";
+            els.empty.style.display = "none";
+        } else {
+            els.img.removeAttribute("src");
+            els.img.style.display   = "none";
+            els.badge.style.display = "none";
+            els.empty.style.display = "";
+        }
+    }
+    // ボタン名は「次にクリックすると切り替わる先」を示す
+    const vw = node._viewWidget;
+    if (vw) {
+        const label = mode === "image" ? t("node.showMask") : t("node.showImage");
+        vw.name  = label;
+        vw.label = label;
+    }
+    node.setDirtyCanvas?.(true, true);
 }
 
 // ファイルを BG 画像として読み込む（ボタン・ドロップ共用）
@@ -298,7 +302,6 @@ async function _loadFileAsBg(node, file) {
             node._bgDataUrl   = dataUrl;
             node._bgImg       = await _loadImage(dataUrl);
             node._previewMode = "image";
-            if (node._viewWidget) node._viewWidget.name = t("node.showMask");
             _storeBgImage(node.id, dataUrl, file.name);
             persistBgImage(node, file);
             const lw = node.widgets?.find(w => w.name === "layer_data");
