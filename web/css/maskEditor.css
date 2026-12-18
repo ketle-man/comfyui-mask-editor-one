@@ -173,6 +173,10 @@
     padding: 10px 10px 6px;
     border-bottom: 1px solid #333;
     flex-shrink: 0;
+    max-height: 72%; /* 項目が多いツールでもレイヤー一覧を残す */
+    overflow-x: hidden;
+    overflow-y: auto;
+    box-sizing: border-box;
 }
 
 .me-tool-options-title {
@@ -200,6 +204,7 @@
 
 .me-option-row input[type="range"] {
     flex: 1;
+    min-width: 0;
     accent-color: #4a90d9;
     height: 4px;
 }
@@ -554,10 +559,13 @@
 }
 
 /* Scrollbar */
+.me-tool-options::-webkit-scrollbar,
 .me-layer-list::-webkit-scrollbar,
 .me-toolbar::-webkit-scrollbar { width: 5px; }
+.me-tool-options::-webkit-scrollbar-track,
 .me-layer-list::-webkit-scrollbar-track,
 .me-toolbar::-webkit-scrollbar-track { background: transparent; }
+.me-tool-options::-webkit-scrollbar-thumb,
 .me-layer-list::-webkit-scrollbar-thumb,
 .me-toolbar::-webkit-scrollbar-thumb {
     background: #444;
@@ -948,6 +956,14 @@
     z-index: 3;
     pointer-events: none;
 }
+
+/* 輪郭抽出 */
+.me-option-row button:disabled { opacity: 0.4; cursor: default; }
+.me-option-row .me-trace-source { min-width: 0; }
+.me-option-row .me-trace-extract,
+.me-option-row .me-trace-apply { border-color: #4a90d9; background: #1e3550; color: #8fc4ff; }
+.me-option-row .me-mode-btn { padding-left: 2px; padding-right: 2px; white-space: nowrap; }
+.me-trace-status { font-size: 11px; color: #ffd228; margin-bottom: 7px; }
 
 /* ヒントテキスト */
 .me-vector-hint {

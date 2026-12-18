@@ -339,6 +339,7 @@ export class MaskEditorModal {
         this._tools.vector       = new VectorTool(this._drawCanvas, this._bgCanvas);
         this._tools.vector.setPreviewCanvas(this._vectorPreviewCanvas);
         this._tools.vector.onBeforeCommit = () => this._saveUndoState();
+        this._tools.vector.trace.getSourceImageData = () => this._getBgImageData();
         this._tools.shape        = new ShapeTool(this._drawCanvas, this._bgCanvas);
         this._tools.shape.setPreviewCanvas(this._vectorPreviewCanvas);
         this._tools.sam3         = new Sam3Tool(this._drawCanvas, this._bgCanvas);
@@ -889,6 +890,19 @@ export class MaskEditorModal {
     _buildVectorOptions(container) {
         const tool = this._tools.vector;
 
+        // ── ペン / 輪郭抽出 ───────────────────────────────────────────
+        const rebuild = () => this._renderToolOptions("vector");
+        tool.trace.onStateChange = null;
+        container.appendChild(this._makeModeRow(
+            { get mode() { return tool.method; }, set mode(v) { tool.setMethod(v); rebuild(); } },
+            [["pen", t("vector.pen")], ["trace", t("vector.trace")]],
+            t("vector.method")
+        ));
+        if (tool.method === "trace") {
+            this._buildTraceOptions(container, tool.trace, rebuild);
+            return;
+        }
+
         // ── モード ────────────────────────────────────────────────────
         container.appendChild(this._makeModeRow(tool, [["add", t("mode.add")], ["erase", t("mode.erase")]]));
 
@@ -908,6 +922,126 @@ export class MaskEditorModal {
         // NOTE: only static strings here — never insert user-controlled values (XSS)
         hint.innerHTML = t("vector.hint");
         container.appendChild(hint);
+    }
+
+    _buildTraceOptions(container, trace, rebuild) {
+        const ex = trace.extraction;
+        const rf = trace.refinement;
+        const addSlider = (key, obj, prop, min, max, step, kind) => {
+            container.appendChild(this._makeSliderRow(t("trace." + key), min, max, step, obj[prop], v => {
+                obj[prop] = v;
+                trace.schedule(kind);
+            }));
+        };
+        const addCheck = (key, prop) => {
+            const row = this._makeRow(t("trace." + key));
+            const chk = document.createElement("input");
+            chk.type     = "checkbox";
+            chk.checked  = ex[prop];
+            chk.onchange = () => { ex[prop] = chk.checked; trace.schedule("extract"); };
+            row.appendChild(chk);
+            container.appendChild(row);
+        };
+        const addRow = () => {
+            const row = document.createElement("div");
+            row.className = "me-option-row";
+            container.appendChild(row);
+            return row;
+        };
+        const addButton = (row, label, onclick, className = "") => {
+            const btn = document.createElement("button");
+            btn.textContent = label;
+            btn.className   = className;
+            btn.onclick     = onclick;
+            row.appendChild(btn);
+            return btn;
+        };
+
+        // ── 抽出元 ────────────────────────────────────────────────────
+        const srcRow = this._makeRow(t("trace.source"));
+        const srcSel = document.createElement("select");
+        srcSel.className = "me-trace-source";
+        for (const v of ["auto", "spot", "luminance", "mask"]) {
+            const o = document.createElement("option");
+            o.value = v; o.textContent = t("trace.source." + v);
+            srcSel.appendChild(o);
+        }
+        srcSel.value    = ex.source;
+        srcSel.onchange = () => {
+            ex.source = srcSel.value;
+            // 背景色が未指定なら、まずクリックで拾ってもらう
+            trace.picking = ex.source === "spot" && !ex.spotColor;
+            if (!trace.picking) trace.schedule("extract");
+            rebuild();
+        };
+        srcRow.appendChild(srcSel);
+        container.appendChild(srcRow);
+
+        let pickBtn = null;
+        if (ex.source === "spot") {
+            const row = this._makeRow(t("trace.bgColor"));
+            pickBtn = addButton(row, "", () => {
+                trace.picking = !trace.picking;
+                refresh();
+            });
+            container.appendChild(row);
+        }
+
+        // ── 抽出 ──────────────────────────────────────────────────────
+        if (ex.source === "auto" || ex.source === "spot") {
+            addSlider("sensitivity", ex, "sensitivity", 1, 150, 1, "extract");
+        } else {
+            addSlider("threshold", ex, "threshold", 1, 254, 1, "extract");
+        }
+        addSlider("minArea", ex, "minArea", 0, 5000, 10, "extract");
+        addSlider("offset", ex, "offsetPx", -30, 30, 1, "extract");
+        addCheck("holes", "includeHoles");
+        addCheck("invert", "invert");
+
+        // ── 整形 ──────────────────────────────────────────────────────
+        addSlider("tolerance", rf, "tolerance", 0.2, 12, 0.1, "refit");
+        addSlider("smoothness", rf, "smoothness", 0, 100, 1, "refit");
+        addSlider("corner", rf, "cornerAngle", 10, 170, 1, "refit");
+
+        addButton(addRow(), t("trace.extract"), () => trace.extract(), "me-trace-extract");
+
+        const statusEl = document.createElement("div");
+        statusEl.className = "me-trace-status";
+        container.appendChild(statusEl);
+
+        // ── 確定 ──────────────────────────────────────────────────────
+        container.appendChild(this._makeModeRow(
+            { get mode() { return trace.applyMode; }, set mode(v) { trace.applyMode = v; } },
+            [["replace", t("mode.replace")], ["add", t("mode.add")], ["erase", t("mode.erase")]]
+        ));
+        const applyBtn = addButton(addRow(), t("trace.apply"), () => trace.commit(), "me-trace-apply");
+
+        const editRow  = addRow();
+        const delBtn   = addButton(editRow, t("trace.deletePath"), () => trace.deletePath());
+        const resetBtn = addButton(editRow, t("vector.resetPath"), () => trace.reset());
+
+        const hint = document.createElement("div");
+        hint.className = "me-vector-hint";
+        // NOTE: only static strings here — never insert user-controlled values (XSS)
+        hint.innerHTML = t("trace.hint");
+        container.appendChild(hint);
+
+        const refresh = () => {
+            const nodes = trace.paths.reduce((sum, p) => sum + p.nodes.length, 0);
+            statusEl.textContent = trace.picking
+                ? t("trace.status.pick")
+                : t("trace.status." + trace.status, { paths: trace.paths.length, nodes });
+            applyBtn.disabled = resetBtn.disabled = trace.paths.length === 0;
+            delBtn.disabled   = !trace.hasSelection;
+            if (pickBtn) {
+                pickBtn.textContent = trace.picking ? t("trace.picking") : t("trace.pick");
+                pickBtn.style.borderColor = trace.picking ? "#ffd228" : "";
+                pickBtn.style.boxShadow = ex.spotColor
+                    ? `inset 14px 0 0 rgb(${ex.spotColor.join(",")})` : "";
+            }
+        };
+        trace.onStateChange = refresh;
+        refresh();
     }
 
     _buildShapeOptions(container) {
@@ -1461,12 +1595,12 @@ export class MaskEditorModal {
         return row;
     }
 
-    _makeModeRow(tool, options) {
+    _makeModeRow(tool, options, label = t("mode.label")) {
         const row = document.createElement("div");
         row.className = "me-option-row";
         const lbl = document.createElement("span");
         lbl.className = "me-option-label";
-        lbl.textContent = t("mode.label");
+        lbl.textContent = label;
         row.appendChild(lbl);
 
         const group = document.createElement("div");
@@ -1506,8 +1640,22 @@ export class MaskEditorModal {
             }
             // vector ツールはクリックごとにポイントを追加（undo は commit 時）
             if (this._activeTool === "vector") {
+                const vec = this._tools.vector;
                 const { x, y } = BaseTool.getCanvasPos(cv, e);
-                this._tools.vector.onMouseDown(x, y, e);
+                if (vec.onMouseDown(x, y, e)) {
+                    // 輪郭抽出のノード編集: キャンバス外に出てもドラッグを継続する
+                    const onMove = (e2) => {
+                        const pos = BaseTool.getCanvasPos(cv, e2);
+                        vec.onMouseMove(pos.x, pos.y, e2);
+                    };
+                    const onUp = () => {
+                        document.removeEventListener("mousemove", onMove);
+                        document.removeEventListener("mouseup", onUp);
+                        vec.onMouseUp();
+                    };
+                    document.addEventListener("mousemove", onMove);
+                    document.addEventListener("mouseup", onUp);
+                }
                 return;
             }
 
@@ -1547,7 +1695,7 @@ export class MaskEditorModal {
         // vector のホバー追跡のみキャンバスレベルで処理
         // shape / paint の mousemove は mousedown 後の document レベルリスナーで処理
         cv.addEventListener("mousemove", e => {
-            if (this._activeTool === "vector") {
+            if (this._activeTool === "vector" && !this._tools.vector.dragging) {
                 const { x, y } = BaseTool.getCanvasPos(cv, e);
                 this._tools.vector.onMouseMove(x, y, e);
             }
@@ -1808,11 +1956,28 @@ export class MaskEditorModal {
         } catch { /* サーバー未起動時などは無視 */ }
     }
 
+    /** 元画像を canvas サイズで読んだ ImageData（_bgCanvas は半透明で描かれているので使わない） */
+    _getBgImageData() {
+        const img = this._bgImage, w = this._canvasW, h = this._canvasH;
+        if (!img) return null;
+        const c = this._bgDataCache;
+        if (c?.img === img && c.data.width === w && c.data.height === h) return c.data;
+        const cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, w, h);
+        const data = ctx.getImageData(0, 0, w, h);
+        this._bgDataCache = { img, data };
+        return data;
+    }
+
     _setBackgroundImage(dataUrl) {
         return new Promise(resolve => {
             const img = new Image();
             img.onload = () => {
                 this._bgImage = img;
+                // 前の画像から抽出した輪郭は使えないので破棄
+                this._tools.vector?.trace.reset();
                 // TransparencyTool に元画像を渡す
                 if (this._tools?.transparency) {
                     this._tools.transparency.setSourceImage(img);
@@ -1891,6 +2056,9 @@ export class MaskEditorModal {
             this._zoomSlider.value    = pct;
             this._zoomLabel.textContent = pct + "%";
         }
+
+        // 輪郭抽出の線・ノードは画面上の大きさを一定に保つ
+        if (this._activeTool === "vector") this._tools.vector?._renderPreview();
     }
 
     // ────────────────────────────────────────────
@@ -2078,6 +2246,7 @@ export class MaskEditorModal {
     _createNewCanvas(w, h) {
         // BG をクリア
         this._bgImage = null;
+        this._tools.vector?.trace.reset();
         this.node._bgDataUrl = null;
         this.node._bgImg = null;
         delete this.node.properties.bg_image;

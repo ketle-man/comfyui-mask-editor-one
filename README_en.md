@@ -13,7 +13,7 @@ A layer-based modal mask editor for ComfyUI. Create and edit masks with Photosho
 - **Color selection tool** — Tolerance/feather adjustment, add/subtract mode
 - **Alpha extraction tool** — Generate mask from input image alpha channel
 - **Text tool** — Place text-shaped masks with font, size, Bold/Italic, alignment options
-- **Vector tool** — Draw smooth closed paths with Catmull-Rom splines
+- **Vector tool** — Draw smooth closed paths with Catmull-Rom splines, or trace outlines from the image or an existing mask and edit the nodes before filling
 - **Shape tool** — Draw rectangles and ellipses by dragging. Shift+drag for square/circle from centre
 - **SAM3 tool** — AI segmentation with text prompt (SAM3 / SAM3.1). Model selector dropdown, candidate mask thumbnails, click to apply to layer. Switch the engine to **WeVisOne-VL** to cut out a target described in a sentence as a soft alpha matte
 - **BiRefNet background removal** — One-click foreground mask generation. Uses ComfyUI's native `comfy.bg_removal_model` — no extra libraries required. Supports **BiRefNet-v2** (dis5k / lite / hrsod / cod) with a model selector
@@ -194,6 +194,29 @@ Restart ComfyUI. The **Mask Editor One** node will appear under the `image/maski
 
 Splines use **Catmull-Rom → Bézier conversion**, producing smooth curves that pass through all anchors.
 
+#### Outline Tracing
+
+1. Set **Method** to **Trace** in the Vector tool
+2. Choose a **Source** and click **Extract Outline** (slider changes then apply live)
+3. Edit nodes if needed, then click **Fill to Mask** (or press `Enter`) to write to the active layer (undoable)
+
+| Source | Description |
+|--------|-------------|
+| Image (auto background) | Treats the colors along the image border as background; uses alpha if the border is transparent |
+| Image (pick background) | Treats the clicked color as background |
+| Image (dark areas) | Areas darker than the threshold |
+| Current layer mask | Vectorizes and smooths a mask made with SAM3, BiRefNet, Paint, etc. |
+
+| Action | Effect |
+|--------|--------|
+| Click a line | Select path |
+| Drag a node / handle | Move it (`Alt`: move one handle only) |
+| Double-click the selected line | Add node |
+| `Delete` / `Shift+Delete` | Delete node / path |
+| `Esc` | Reset |
+
+Changing the source, tolerance, threshold, min area, expand, holes or invert re-extracts and discards node edits. Simplify, smooth and corner are applied to the edited shape.
+
 ### Shape Tool
 
 1. Select **⬜ (Shape)** in the toolbar
@@ -315,6 +338,7 @@ comfyui-mask-editor/
                 ├── TransparencyTool.js # Alpha → mask
                 ├── TextTool.js         # Text-shaped mask
                 ├── VectorTool.js       # Catmull-Rom spline vector
+                ├── ContourTrace.js     # Outline tracing (node editing, fill); algorithm in editor/contour.js
                 ├── ShapeTool.js        # Rectangle / ellipse shapes
                 ├── Sam3Tool.js         # SAM3.1 AI segmentation
                 └── BiRefNetTool.js     # BiRefNet background removal

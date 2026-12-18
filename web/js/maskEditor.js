@@ -1,4 +1,4 @@
-// v0.1.14
+// v0.1.15
 import { app } from "../../../scripts/app.js";
 import { MaskEditorModal } from "./editor/MaskEditorModal.js";
 import { t } from "./editor/i18n.js";

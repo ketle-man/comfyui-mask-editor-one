@@ -1,11 +1,14 @@
 import { BaseTool } from "./BaseTool.js";
+import { ContourTrace } from "./ContourTrace.js";
 
 const CLOSE_RADIUS = 12; // canvas px: 最初のポイントに「吸着」する距離
 
 export class VectorTool extends BaseTool {
     constructor(drawCanvas, bgCanvas) {
         super(drawCanvas, bgCanvas);
-        this.mode           = "add"; // "add" | "erase"
+        this.method         = "pen"; // "pen" | "trace"（輪郭抽出）
+        this.trace          = new ContourTrace(this);
+        this.mode           = "add"; // "add" | "erase"（pen 用）
         this._points        = [];    // {x, y}[]
         this._hoverX        = null;
         this._hoverY        = null;
@@ -34,27 +37,47 @@ export class VectorTool extends BaseTool {
         this._clearPreview();
     }
 
+    /** ペン / 輪郭抽出の切り替え（描きかけのパスは破棄） */
+    setMethod(method) {
+        this.reset();
+        this.method = method;
+    }
+
+    get dragging() { return this.method === "trace" && this.trace.dragging; }
+
     /** ツール切り替えやリセット時にポイントをクリア */
     reset() {
+        this.trace.reset();
         this._points = [];
         this._hoverX = null;
         this._hoverY = null;
         this._clearPreview();
     }
 
-    onMouseDown(x, y) {
+    /** @returns {boolean} ドラッグを始めたら true（輪郭抽出のノード編集） */
+    onMouseDown(x, y, e) {
+        if (this.method === "trace") return this.trace.onMouseDown(x, y, e);
         if (this._points.length >= 3) {
             const first = this._points[0];
             if (Math.hypot(x - first.x, y - first.y) <= CLOSE_RADIUS) {
                 this._commitPath(true); // 閉じたパス
-                return;
+                return false;
             }
         }
         this._points.push({ x, y });
         this._renderPreview();
+        return false;
     }
 
-    onMouseMove(x, y) {
+    onMouseUp() {
+        this.trace.onMouseUp();
+    }
+
+    onMouseMove(x, y, e) {
+        if (this.method === "trace") {
+            this.trace.onMouseMove(x, y, e);
+            return;
+        }
         this._hoverX = x;
         this._hoverY = y;
         this._renderPreview();
@@ -68,6 +91,12 @@ export class VectorTool extends BaseTool {
 
     /** MaskEditorModal からキーボードイベントを転送してもらう */
     onKeyDown(e) {
+        // 数値入力などの編集中のキーは奪わない
+        if (e.target?.matches?.("textarea, select, input:not([type=range]):not([type=checkbox])")) return;
+        if (this.method === "trace") {
+            this.trace.onKeyDown(e);
+            return;
+        }
         if (e.key === "Escape") {
             e.preventDefault();
             this.reset();
@@ -167,6 +196,11 @@ export class VectorTool extends BaseTool {
         const w = this._previewCanvas.width;
         const h = this._previewCanvas.height;
         pctx.clearRect(0, 0, w, h);
+
+        if (this.method === "trace") {
+            this.trace.render(pctx);
+            return;
+        }
 
         const pts  = this._points;
         const hx   = this._hoverX;
