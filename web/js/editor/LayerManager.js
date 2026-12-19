@@ -1,3 +1,6 @@
+// 保存データの画像は埋め込み（data:）だけを読む。外部URLを書かれたファイルを開いただけで通信が起きるのを防ぐ
+const isEmbeddedImage = (src) => typeof src === "string" && /^data:image\//i.test(src);
+
 export class Layer {
     constructor(name, type, width, height) {
         this.id = crypto.randomUUID();
@@ -59,7 +62,7 @@ export class Layer {
         layer.operation = json.operation ?? "add";
         layer.data = json.data ?? {};
 
-        if (json.imageData) {
+        if (isEmbeddedImage(json.imageData)) {
             return new Promise(resolve => {
                 const img = new Image();
                 img.onload = () => {
